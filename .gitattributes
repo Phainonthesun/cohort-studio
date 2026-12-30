@@ -1,0 +1,4 @@
+*.min.js linguist-vendored
+lib.js linguist-vendored
+*.worker.js linguist-vendored
+docs/index.html linguist-generated
