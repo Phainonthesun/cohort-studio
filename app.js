@@ -7,7 +7,7 @@ async function job(f){
  if(document.body.inert)return
  document.body.inert=true;$('status').textContent='计算中…';$('msg').textContent=''
  try{await f();$('status').textContent='●  DuckDB 本地运行'}
- catch(e){console.error(e);$('msg').textContent=e.message;$('status').textContent='请检查输入';$('modal').close()}
+ catch(e){$('boot')?.remove();console.error(e);$('msg').textContent=e.message;$('status').textContent='请检查输入';$('modal').close()}
  finally{document.body.inert=false}
 }
 async function demo(){
@@ -55,16 +55,18 @@ async function run(){
  cell.textContent=(100*Number(cov['k'+i])/n).toFixed(1)+'%'
  cell.style.setProperty('--val',cell.textContent)
 })
+ $('ratio').textContent='纳入率 '+(100*counts[3]/n).toFixed(1)+'%'
  $('total').textContent=fmt(counts[3])
- $('flow').innerHTML=counts.map((x,i)=>'<div class=bar>'+['全部住院','年龄达标','住院筛选后','最终纳入'][i]+'<div><i style="width:'+x/n*100+'%"></i></div><b>'+fmt(x)+'</b></div>').join('')
+ $('flow').innerHTML=counts.map((x,i)=>'<div class=bar>'+['全部住院','年龄达标','住院筛选后','最终纳入'][i]+'<div><i style="width:'+x/n*100+'%"></i></div><b>'+fmt(x)+'</b><small>'+(i?'−'+fmt(counts[i-1]-x):'—')+'</small></div>').join('')
  $('sql').textContent=filter;$('log').textContent='✓  '+fmt(counts[3])+' / '+fmt(n)+' visits   '+Math.round(performance.now()-start)+' ms'
- ready=true;await render(0)
+ ready=true;$('save').disabled=false;$('stage').value='';await render(0)
 }
 const reasons=['年龄不足','重复住院','缺少指标','纳入']
 async function render(p){
- const a=await q('select * from result where contains(vid,'+str($('search').value)+') order by idx limit 11 offset '+10*p)
- page=p;$('prev').disabled=!p;$('next').disabled=a.length<11
+ const a=await q('select * from result where '+($('stage').value===''?'':'stage='+Number($('stage').value)+' and ')+'contains(vid,'+str($('search').value)+') order by idx limit 11 offset '+10*p)
+ $('page').textContent='第 '+(p+1)+' 页';page=p;$('prev').disabled=!p;$('next').disabled=a.length<11
  $('rows').innerHTML='<tr><th>住院号</th><th>年龄</th>'+items.map(x=>'<th>'+esc(x.test)+'</th>').join('')+'<th>结果</th></tr>'+a.slice(0,10).map((r,i)=>'<tr><td><button data-i='+i+'>'+esc(r.vid)+'</button></td><td>'+r.age+'</td>'+items.map((_,j)=>'<td>'+esc(r['x'+j])+'</td>').join('')+'<td>'+reasons[r.stage]+'</td></tr>').join('')
+ if(!a.length)$('rows').innerHTML+='<tr><td colspan=999>没有匹配的住院记录</td></tr>'
  on('rows',e=>{const r=a[e.target.dataset.i];if(r)job(async()=>{
  const rows=await q('select * from events where vid='+str(r.vid)+' order by id,ts')
  modal('<h2>'+esc(r.vid)+' · '+reasons[r.stage]+'</h2>'+rows.map(x=>'<p>'+esc(x.test)+'　'+(+x.h).toFixed(2)+' h　'+esc(x.val)+' '+esc(x.unit)+'　'+(r['r'+x.id]===x.num?'✓ 选中':x.h<x.lo||x.h>x.hi?'窗外':'窗内')+'</p>').join(''))
@@ -72,9 +74,9 @@ async function render(p){
 }
 function modal(s){$('detail').innerHTML=s;$('modal').showModal()}
 on('close',()=>$('modal').close())
-on('prev',()=>job(()=>render(page-1)));on('next',()=>job(()=>render(page+1)));$('search').onchange=()=>render(0)
-on('sample',()=>job(demo));on('run',()=>job(run))
-for(const k of ['rules','windows'])$(k).oninput=()=>{ready=false;$('msg').textContent='规则已修改，请运行后查看新结果'}
+on('prev',()=>job(()=>render(page-1)));on('next',()=>job(()=>render(page+1)));$('stage').onchange=$('search').onchange=()=>job(()=>render(0))
+on('sample',()=>job(async()=>{$('age').value=18;$('need').checked=$('first').checked=true;await demo()}));on('run',()=>job(run))
+for(const k of ['rules','windows'])$(k).oninput=()=>{ready=false;$('save').disabled=true;$('msg').textContent='规则已修改，请运行后查看新结果'}
 on('save',()=>job(async()=>{
  if(!ready)throw Error('请先运行规则')
  const rows=await q('select * from result order by idx')
@@ -85,8 +87,10 @@ on('save',()=>job(async()=>{
 await job(async()=>{
  const d=await import(blob('LIB'))
  const worker=new Worker(URL.createObjectURL(new Blob(["self.addEventListener('message',e=>{if(e.data.bytes){e.stopImmediatePropagation();self.fetch=async()=>new Response(e.data.bytes,{headers:{'Content-Type':'application/wasm'}})}},true);",atob('WORKER')],{type:'text/javascript'})))
- const bytes=Uint8Array.from(atob('WASM'),x=>x.charCodeAt(0)).buffer; worker.postMessage({bytes},[bytes]);db=new d.AsyncDuckDB(new d.VoidLogger(),worker)
- await db.instantiate('data:application/wasm;base64,');c=await db.connect();await demo()
+ const packed=atob('WASM'), buffer=new Uint8Array(packed.length)
+ for(let i=0;i<buffer.length;i++)buffer[i]=packed.charCodeAt(i)
+ const bytes=await new Response(new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(); worker.postMessage({bytes},[bytes]);db=new d.AsyncDuckDB(new d.VoidLogger(),worker)
+ await db.instantiate('data:application/wasm;base64,');c=await db.connect();await demo();$('boot').remove()
 })
 
 
